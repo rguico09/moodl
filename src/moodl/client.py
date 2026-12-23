@@ -10,6 +10,7 @@ from urllib.parse import urljoin
 import httpx
 from bs4 import BeautifulSoup
 
+from . import __version__
 from .config import Config
 from .errors import AjaxError, HttpStatusError, MoodlError, OfflineError, SessionExpired
 from .text import clean_text
@@ -55,7 +56,7 @@ class MoodleClient:
             timeout=30,
             follow_redirects=False,
             transport=transport,
-            headers={"User-Agent": "moodl/0.1"},
+            headers={"User-Agent": f"moodl/{__version__}"},
         )
         self._storage = httpx.Client(timeout=60, follow_redirects=False, transport=transport)
         self._http.cookies.set(cookie.name, cookie.value, domain=config.host, path="/")
@@ -195,7 +196,9 @@ class MoodleClient:
                 request = self._http.build_request(method, url, **kwargs)
                 response = self._http.send(request, stream=stream)
             except httpx.HTTPError as exc:
-                raise OfflineError(f"Could not reach Moodle ({type(exc).__name__})") from None
+                raise OfflineError(
+                    f"Could not reach Moodle. Check your internet connection ({type(exc).__name__})"
+                ) from None
             if response.status_code not in RETRY_STATUSES or attempt == MAX_ATTEMPTS:
                 break
             response.close()
