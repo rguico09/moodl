@@ -26,7 +26,7 @@ def print_age(err: Console, result: Result) -> None:
         return
     prefix = "Can't reach Moodle. Showing data" if result.offline else "Data"
     hint = "" if result.offline else " (--refresh to update)"
-    err.print(Text(f"{prefix} from {_age(result.age)} ago{hint}", style="dim"))
+    err.print(Text(f"{prefix} from {format_age(result.age)} ago{hint}", style="dim"))
 
 
 def print_courses(out: Console, courses: list[Course]) -> None:
@@ -68,7 +68,7 @@ def print_deadlines(out: Console, deadlines: list[Deadline], days: int) -> None:
         table.add_column(heading, no_wrap=heading == "WHEN")
     for item in deadlines:
         table.add_row(
-            _when(item.when),
+            format_when(item.when),
             Text(item.course),
             Text(item.title),
             Text("-" if item.state == "unlisted" else item.state, style=STYLES[item.state]),
@@ -171,11 +171,11 @@ def _date(value: datetime) -> str:
     return value.astimezone().strftime("%d %b %Y")
 
 
-def _when(value: datetime) -> str:
+def format_when(value: datetime) -> str:
     return value.astimezone().strftime("%a %d %b %H:%M")
 
 
-def _age(seconds: float) -> str:
+def format_age(seconds: float) -> str:
     minutes = int(seconds // 60)
     if minutes < 1:
         return "under a minute"

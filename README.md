@@ -18,6 +18,21 @@ Open a new terminal window after installing completion.
 
 `--editable` means changes to the code take effect straight away. If you move this folder, or the dependencies change, run the install command again with `--force`.
 
+## Browse in full screen
+
+Run `moodl` by itself to see your courses, deadlines and course contents side by side.
+
+| Key | Action |
+|---|---|
+| `j` / `k` or arrows | Move down / up. `g` and `G` jump to the top and bottom |
+| `tab`, or `h` / `l` | Switch pane |
+| `enter` | Show a course's contents, or open an item in your browser |
+| `o` | Open the highlighted course, item or deadline in your browser |
+| `d` | Download the highlighted file or folder |
+| `/` | Filter a course's contents by name. `esc` clears the filter |
+| `r` | Refresh the current pane |
+| `q` | Quit |
+
 ## Commands
 
 | Command | What it does |

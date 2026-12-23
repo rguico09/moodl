@@ -1,6 +1,7 @@
 """Command-line interface."""
 
 import os
+import sys
 from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -14,6 +15,7 @@ from rich.status import Status
 from rich.text import Text
 
 from . import __version__, auth, render
+from .browser import open_page
 from .cache import Cache
 from .completion import complete_announcement, complete_course, complete_item
 from .config import load_config
@@ -23,7 +25,6 @@ from .sync import Change, course_folder
 
 app = typer.Typer(
     help="Read-only terminal client for University of Bath Moodle.",
-    no_args_is_help=True,
     pretty_exceptions_show_locals=False,  # Locals can contain the session cookie.
 )
 out = Console()
@@ -76,14 +77,27 @@ def _show_version(wanted: bool) -> None:
         raise typer.Exit
 
 
-@app.callback()
+@app.callback(invoke_without_command=True)
 def main(
+    ctx: typer.Context,
     version: Annotated[
         bool,
         typer.Option("--version", help="Show the version.", callback=_show_version, is_eager=True),
     ] = False,
 ) -> None:
-    """Read-only terminal client for University of Bath Moodle."""
+    """Read-only terminal client for University of Bath Moodle.
+
+    Run without a command to browse in full screen.
+    """
+    if ctx.invoked_subcommand is not None:
+        return
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        out.print(ctx.get_help())
+        return
+    with _friendly_errors():
+        from .tui import MoodlApp  # Slow to load, and other commands don't need it.
+
+        MoodlApp(_service(), load_config()).run()
 
 
 @app.command()
@@ -278,8 +292,6 @@ def open_in_browser(
         name, url = found.code, found.url
         if item:
             match = service.find_item(found, item)[1]
-            if not match.url:
-                raise MoodlError(f"'{match.name}' has no page of its own")
             name, url = match.name, match.url
         out.print(Text(f"Opening {name}"))
-        typer.launch(url)
+        open_page(url)
