@@ -14,6 +14,12 @@ class OfflineError(MoodlError):
     """Moodle could not be reached, so older saved data may be shown instead."""
 
 
+class HttpStatusError(MoodlError):
+    def __init__(self, status: int) -> None:
+        self.status = status
+        super().__init__(f"Moodle returned HTTP {status}")
+
+
 class AjaxError(MoodlError):
     def __init__(self, method: str, code: str) -> None:
         self.code = code

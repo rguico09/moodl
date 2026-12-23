@@ -1,18 +1,22 @@
 """Command-line interface."""
 
+from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Annotated
 
 import typer
 from rich.console import Console
 from rich.markup import escape
+from rich.text import Text
 
 from . import auth, render
 from .cache import Cache
 from .config import load_config
 from .errors import MoodlError
 from .service import Service
+from .sync import Change, course_folder
 
 app = typer.Typer(
     help="Read-only terminal client for University of Bath Moodle.",
@@ -23,6 +27,7 @@ out = Console()
 err = Console(stderr=True)
 
 JsonOption = Annotated[bool, typer.Option("--json", help="Print JSON for use in scripts.")]
+CourseArgument = Annotated[str, typer.Argument(help="Course code or part of its name.")]
 RefreshOption = Annotated[bool, typer.Option("--refresh", help="Ignore saved data.")]
 
 
@@ -92,12 +97,84 @@ def due(
         render.print_age(err, result)
 
 
-@app.command("open")
-def open_course(
-    course: Annotated[str, typer.Argument(help="Course code or part of its name.")],
+@app.command()
+def show(
+    course: CourseArgument, as_json: JsonOption = False, refresh: RefreshOption = False
 ) -> None:
-    """Open a course in your web browser."""
+    """List a course's files, links and activities."""
     with _friendly_errors():
-        found = _service().find_course(course)
-        out.print(f"Opening {escape(found.code)}")
-        typer.launch(found.url)
+        service = _service()
+        result = service.contents(service.find_course(course), refresh=refresh)
+        render.print_json(result.items) if as_json else render.print_contents(out, result.items)
+        render.print_age(err, result)
+
+
+@app.command()
+def get(
+    course: CourseArgument,
+    item: Annotated[str, typer.Argument(help="Number from 'moodl show', or part of its name.")],
+    to: Annotated[
+        Path | None, typer.Option(help="Folder to save in. Default: the same place as sync.")
+    ] = None,
+) -> None:
+    """Download one file or folder. Moodle records this as you viewing it."""
+    with _friendly_errors():
+        service = _service()
+        found = service.find_course(course)
+        section, match = service.find_item(found, item)
+        folder = to or load_config().sync_dir / course_folder(found, section)
+        for path, is_new in service.get(found, match, folder):
+            out.print(Text(f"{'Saved' if is_new else 'Already have'} {path}"))
+
+
+@app.command()
+def sync(
+    course: Annotated[
+        str | None, typer.Argument(help="Course code or part of its name. Default: all.")
+    ] = None,
+) -> None:
+    """Download new and changed files to your Moodle folder.
+
+    Moodle records each new file as viewed, and may mark it as done if the course tracks that.
+    Files you have edited are never overwritten, and nothing is ever deleted.
+    """
+    counts: Counter[str] = Counter()
+
+    def report(change: Change) -> None:
+        counts[change.kind] += 1
+        if change.kind != "unchanged":
+            detail = f": {change.detail}" if change.detail else ""
+            style = "red" if change.kind == "failed" else ""
+            out.print(Text(f"  {change.kind:<8} {change.name}{detail}", style=style))
+
+    with _friendly_errors():
+        service = _service()
+        chosen = [service.find_course(course)] if course else service.courses().items
+        for each in chosen:
+            out.print(Text(each.code, style="bold"))
+            service.sync(each, report)
+        summary = ", ".join(f"{n} {kind}" for kind, n in counts.items()) or "no files found"
+        out.print(Text(f"Done: {summary}. Folder: {load_config().sync_dir}"))
+        if counts["failed"]:
+            raise typer.Exit(1)
+
+
+@app.command("open")
+def open_in_browser(
+    course: CourseArgument,
+    item: Annotated[
+        str | None, typer.Argument(help="Number from 'moodl show', or part of its name.")
+    ] = None,
+) -> None:
+    """Open a course, or one item in it, in your web browser."""
+    with _friendly_errors():
+        service = _service()
+        found = service.find_course(course)
+        name, url = found.code, found.url
+        if item:
+            match = service.find_item(found, item)[1]
+            if not match.url:
+                raise MoodlError(f"'{match.name}' has no page of its own")
+            name, url = match.name, match.url
+        out.print(Text(f"Opening {name}"))
+        typer.launch(url)

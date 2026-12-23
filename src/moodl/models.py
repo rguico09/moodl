@@ -12,6 +12,22 @@ class Course(BaseModel):
     url: str
 
 
+class Item(BaseModel):
+    number: int  # Position in the course, as shown by `moodl show`.
+    id: int
+    name: str
+    kind: str
+    url: str | None
+    available: bool
+    # Whether Moodle is waiting to mark this as done.
+    incomplete: bool
+
+
+class Section(BaseModel):
+    path: list[str]  # Section title, preceded by its parent's for a subsection.
+    items: list[Item]
+
+
 class Deadline(BaseModel):
     id: int
     title: str
