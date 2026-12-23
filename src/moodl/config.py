@@ -36,6 +36,13 @@ def load_config(path: Path = CONFIG_FILE) -> Config:
         data = tomllib.loads(path.read_text())
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
         raise MoodlError(f"Could not read {path}: {exc}") from exc
+    if unknown := sorted(data.keys() - {"base_url", "sync_dir"}):
+        raise MoodlError(
+            f"Unknown setting in {path}: {', '.join(unknown)}. Use base_url or sync_dir"
+        )
+    for name, value in data.items():
+        if not isinstance(value, str) or not value.strip():
+            raise MoodlError(f'{name} in {path} must be text in quotes, like {name} = "..."')
     return Config(
         base_url=str(data.get("base_url", DEFAULT_BASE_URL)).rstrip("/"),
         sync_dir=Path(str(data.get("sync_dir", "~/Moodle"))).expanduser().absolute(),

@@ -38,7 +38,7 @@ select = ["E", "F", "I", "B", "UP", "S"]
 "tests/*" = ["S101", "S105", "S106", "S324"]
 
 [tool.pyright]
-include = ["src", "scripts", "tests"]
+include = ["src", "tests"]
 venvPath = "."
 venv = ".venv"
 

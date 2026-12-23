@@ -4,20 +4,23 @@ import json
 import shutil
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 import keyring
 from keyring.errors import KeyringError, PasswordDeleteError
-from playwright.sync_api import BrowserContext, Page, sync_playwright
-from playwright.sync_api import Error as PlaywrightError
 
 from .client import MoodleClient, SessionCookie
 from .config import PROFILE_DIR, Config
 from .errors import MoodlError, SessionExpired
 
+if TYPE_CHECKING:
+    from playwright.sync_api import BrowserContext, Page
+
 KEYCHAIN_SERVICE = "moodl"
 COOKIE_PREFIX = "MoodleSession"
 LOGIN_TIMEOUT = 300
-RENEW_TIMEOUT = 25
+RENEW_TIMEOUT = 12
 
 
 def load_cookie(config: Config) -> SessionCookie | None:
@@ -62,6 +65,10 @@ def sign_in(config: Config, *, visible: bool = True, profile: Path = PROFILE_DIR
 
     With visible=False this succeeds only if Microsoft still remembers the user.
     """
+    # Imported here because it is slow to load and most commands don't need it.
+    from playwright.sync_api import Error as PlaywrightError
+    from playwright.sync_api import sync_playwright
+
     profile.mkdir(parents=True, exist_ok=True)
     profile.chmod(0o700)
     try:
@@ -70,14 +77,11 @@ def sign_in(config: Config, *, visible: bool = True, profile: Path = PROFILE_DIR
                 profile, channel="chrome", headless=not visible, no_viewport=True
             )
             try:
-                cookie = _wait_for_session(
-                    context, config, LOGIN_TIMEOUT if visible else RENEW_TIMEOUT
-                )
+                cookie = _wait_for_session(context, config, visible=visible)
             finally:
                 context.close()
     except PlaywrightError as exc:
-        reason = "is Google Chrome installed, and is another moodl login open?"
-        raise MoodlError(f"The sign-in window closed or could not open ({reason})") from exc
+        raise MoodlError(_explain(str(exc))) from exc
     save_cookie(config, cookie)
 
 
@@ -105,7 +109,7 @@ def open_client(config: Config) -> MoodleClient:
     return MoodleClient(config, cookie)
 
 
-def _wait_for_session(context: BrowserContext, config: Config, timeout: int) -> SessionCookie:
+def _wait_for_session(context: "BrowserContext", config: Config, *, visible: bool) -> SessionCookie:
     page = context.pages[0] if context.pages else context.new_page()
     page.goto(f"{config.base_url}/login/index.php")
     if not _signed_in(page, config):
@@ -113,7 +117,7 @@ def _wait_for_session(context: BrowserContext, config: Config, timeout: int) -> 
         if button.count():
             button.click(no_wait_after=True)
 
-    deadline = time.monotonic() + timeout
+    deadline = time.monotonic() + (LOGIN_TIMEOUT if visible else RENEW_TIMEOUT)
     while time.monotonic() < deadline:
         if any(_signed_in(candidate, config) for candidate in context.pages):
             for cookie in context.cookies(config.base_url):
@@ -122,14 +126,35 @@ def _wait_for_session(context: BrowserContext, config: Config, timeout: int) -> 
                     return SessionCookie(name, value)
         if not context.pages:
             raise MoodlError("The sign-in window was closed before you finished")
+        if not visible and any(_needs_person(candidate.url) for candidate in context.pages):
+            raise MoodlError("Microsoft needs you to confirm it's you")
         context.pages[0].wait_for_timeout(500)
     raise MoodlError("Sign-in timed out")
 
 
-def _signed_in(page: Page, config: Config) -> bool:
+def _signed_in(page: "Page", config: Config) -> bool:
+    from playwright.sync_api import Error as PlaywrightError
+
     if not page.url.startswith(config.base_url + "/"):
         return False
     try:
         return page.locator("a[href*='/login/logout.php']").count() > 0
     except PlaywrightError:
         return False  # The page is mid-navigation; the caller polls again.
+
+
+def _needs_person(url: str) -> bool:
+    """Whether Microsoft is asking for a passkey, which only the user can provide."""
+    parts = urlsplit(url)
+    return parts.hostname == "login.microsoft.com" and "/fido/" in parts.path
+
+
+def _explain(problem: str) -> str:
+    """Turn a browser error into advice. The original can contain private addresses."""
+    if "is not found at" in problem or "Executable doesn't exist" in problem:
+        return "Google Chrome isn't installed. Get it from https://www.google.com/chrome"
+    if "ProcessSingleton" in problem or "existing browser session" in problem:
+        return "Another moodl sign-in window is already open. Finish or close it first"
+    if "net::ERR_" in problem:
+        return "Chrome could not reach Moodle. Check your internet connection"
+    return "The sign-in window closed before you finished. Run: moodl login"
