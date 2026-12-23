@@ -46,18 +46,29 @@ def save_cookie(config: Config, cookie: SessionCookie) -> None:
 
 
 def sign_out(config: Config, profile: Path = PROFILE_DIR) -> None:
-    """Remove everything moodl stored locally."""
+    """Remove everything moodl stored locally, trying both places even if one fails."""
     try:
-        keyring.delete_password(KEYCHAIN_SERVICE, config.host)
-    except PasswordDeleteError:
-        pass  # Nothing was saved.
-    except KeyringError as exc:
-        raise MoodlError("Could not remove the session from Keychain") from exc
-    if profile.exists():
-        try:
+        if profile.exists():
             shutil.rmtree(profile)
-        except OSError as exc:
-            raise MoodlError(f"Could not remove {profile}; delete it yourself") from exc
+    except OSError as exc:
+        raise MoodlError(f"Could not remove {profile}; delete it yourself") from exc
+    finally:
+        _delete_cookie(config)
+
+
+def _delete_cookie(config: Config) -> None:
+    try:
+        try:
+            keyring.delete_password(KEYCHAIN_SERVICE, config.host)
+        except PasswordDeleteError:
+            # Raised both when nothing was saved and when macOS refused, so check which it was.
+            if keyring.get_password(KEYCHAIN_SERVICE, config.host) is not None:
+                raise
+    except KeyringError as exc:
+        raise MoodlError(
+            "Could not remove the session from Keychain, so it may still be saved. "
+            f"Delete '{KEYCHAIN_SERVICE}' in Keychain Access"
+        ) from exc
 
 
 def sign_in(config: Config, *, visible: bool = True, profile: Path = PROFILE_DIR) -> None:
@@ -74,7 +85,12 @@ def sign_in(config: Config, *, visible: bool = True, profile: Path = PROFILE_DIR
     try:
         with sync_playwright() as playwright:
             context = playwright.chromium.launch_persistent_context(
-                profile, channel="chrome", headless=not visible, no_viewport=True
+                profile,
+                channel="chrome",
+                headless=not visible,
+                no_viewport=True,
+                # Otherwise Chrome doesn't protect the saved Microsoft sign-in with Keychain.
+                ignore_default_args=["--use-mock-keychain"],
             )
             try:
                 cookie = _wait_for_session(context, config, visible=visible)
