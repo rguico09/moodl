@@ -8,3 +8,6 @@ dist/
 
 # Raw Moodle responses can contain personal data and session keys
 .probe/
+
+# Downloaded course files
+/Moodle/

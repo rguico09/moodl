@@ -17,6 +17,7 @@ DEFAULT_BASE_URL = "https://moodle.bath.ac.uk"
 @dataclass(frozen=True)
 class Config:
     base_url: str = DEFAULT_BASE_URL
+    sync_dir: Path = Path.home() / "Moodle"
 
     def __post_init__(self) -> None:
         parts = urlsplit(self.base_url)
@@ -35,4 +36,7 @@ def load_config(path: Path = CONFIG_FILE) -> Config:
         data = tomllib.loads(path.read_text())
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
         raise MoodlError(f"Could not read {path}: {exc}") from exc
-    return Config(base_url=str(data.get("base_url", DEFAULT_BASE_URL)).rstrip("/"))
+    return Config(
+        base_url=str(data.get("base_url", DEFAULT_BASE_URL)).rstrip("/"),
+        sync_dir=Path(str(data.get("sync_dir", "~/Moodle"))).expanduser().absolute(),
+    )

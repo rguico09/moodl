@@ -9,9 +9,10 @@ from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
-from .models import Course, Deadline
+from .models import Course, Deadline, Section
 from .service import Result
 
+KINDS = {"resource": "file", "url": "link", "assign": "assignment", "lti": "external"}
 STYLES = {"overdue": "bold red", "to do": "yellow", "opens": "cyan", "unlisted": "dim"}
 
 
@@ -37,6 +38,24 @@ def print_courses(out: Console, courses: list[Course]) -> None:
     for course in courses:
         table.add_row(Text(course.code), Text(course.name))
     out.print(table)
+
+
+def print_contents(out: Console, sections: list[Section]) -> None:
+    if not any(section.items for section in sections):
+        out.print("Nothing to show in this course.")
+        return
+    for section in sections:
+        if not section.items:
+            continue
+        out.print(Text("\n" + " / ".join(section.path), style="bold"))
+        table = Table(box=None, show_header=False)
+        table.add_column(justify="right", style="dim", width=4)
+        table.add_column(style="cyan", width=10, no_wrap=True)
+        table.add_column()
+        for item in section.items:
+            name = Text(item.name) if item.available else Text(f"{item.name} (locked)", style="dim")
+            table.add_row(str(item.number), Text(KINDS.get(item.kind, item.kind)), name)
+        out.print(table)
 
 
 def print_deadlines(out: Console, deadlines: list[Deadline], days: int) -> None:

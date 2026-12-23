@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from pydantic import TypeAdapter, ValidationError
@@ -11,11 +12,14 @@ from .cache import Cache
 from .client import MoodleClient
 from .config import Config
 from .errors import MoodlError, OfflineError
-from .models import Course, Deadline
+from .models import Course, Deadline, Item, Section
+from .sources.contents import fetch_contents
 from .sources.courses import fetch_courses
 from .sources.deadlines import fetch_deadlines
+from .sync import Change, download_item, sync_course
 
 COURSES_MAX_AGE = 24 * 3600
+CONTENTS_MAX_AGE = 3600
 DEADLINES_MAX_AGE = 15 * 60
 
 
@@ -64,6 +68,45 @@ class Service:
             raise MoodlError(f"No course matches '{query}'. Run: moodl courses")
         codes = ", ".join(c.code for c in matches)
         raise MoodlError(f"'{query}' matches several courses: {codes}")
+
+    def contents(self, course: Course, *, refresh: bool = False) -> Result[Section]:
+        return self._cached(
+            f"contents:{course.id}",
+            TypeAdapter(list[Section]),
+            CONTENTS_MAX_AGE,
+            refresh,
+            lambda client: fetch_contents(client, course.id),
+        )
+
+    def find_item(self, course: Course, query: str) -> tuple[Section, Item]:
+        """Find one item by its number in `moodl show`, or part of its name."""
+        pairs = [(s, i) for s in self.contents(course).items for i in s.items]
+        wanted = query.strip().casefold()
+        if not wanted:
+            raise MoodlError("Give an item number or part of its name")
+        matches = (
+            [p for p in pairs if str(p[1].number) == wanted]
+            or [p for p in pairs if p[1].name.casefold() == wanted]
+            or [p for p in pairs if wanted in p[1].name.casefold()]
+        )
+        if len(matches) == 1:
+            return matches[0]
+        if not matches:
+            raise MoodlError(f"Nothing in {course.code} matches '{query}'")
+        listed = "\n".join(f"  {i.number}  {i.name}" for _, i in matches[:10])
+        more = f"\n  and {len(matches) - 10} more" if len(matches) > 10 else ""
+        raise MoodlError(f"'{query}' matches several items. Use a number:\n{listed}{more}")
+
+    def get(self, course: Course, item: Item, folder: Path) -> list[tuple[Path, bool]]:
+        with self._connect(self._config) as client:
+            return download_item(client, item, folder)
+
+    def sync(self, course: Course, report: Callable[[Change], None]) -> None:
+        sections = self.contents(course, refresh=True)
+        if sections.offline:
+            raise OfflineError("Could not reach Moodle, so nothing was synced")
+        with self._connect(self._config) as client:
+            sync_course(client, course, sections.items, self._config.sync_dir, report)
 
     def _cached[T](
         self,
